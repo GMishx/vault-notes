@@ -310,6 +310,24 @@ class SearchEngine:
             embedding_model=model_name,
         )
 
+    def update_entry(
+        self,
+        entry_id: int,
+        body_text: str,
+        due_date: str | None = None,
+        date_confidence: float = 1.0,
+    ) -> EntryRecord:
+        updated = self._db.update_entry(
+            entry_id=entry_id,
+            body_text=body_text,
+            due_date=due_date,
+            date_confidence=date_confidence,
+        )
+        vec_bytes = self.embed_text(body_text)
+        if vec_bytes is not None:
+            self._db.upsert_embedding(updated.id, vec_bytes, self.MODEL_NAME)
+        return updated
+
     def backfill_missing_embeddings(self) -> int:
         missing = self._db.get_entries_missing_embeddings(self.MODEL_NAME)
         if not missing:
@@ -537,6 +555,8 @@ class SearchEngine:
             entry_obj = entry_map.get(eid)
             if entry_obj is None:
                 continue
+            if entry_obj.entry_type == "task" and entry_obj.status == "done":
+                continue
             rrf_score = 0.0
             if eid in fts_ranks:
                 rrf_score += _RRF_WEIGHT_FTS / (_RRF_K + fts_ranks[eid])
@@ -567,6 +587,7 @@ class SearchEngine:
                 slm_context = [
                     SearchHit(entry=rec, score=0.0, source="fts_only")
                     for rec in recent
+                    if not (rec.entry_type == "task" and rec.status == "done")
                 ]
             if slm_context:
                 slm_reason = (

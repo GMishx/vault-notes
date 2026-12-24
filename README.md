@@ -53,7 +53,8 @@ vault-notes/
 │   ├── dialogs.py         # Modal vault creation & unlock passphrase dialog
 │   ├── capture_panel.py   # Quick Capture widget with live debounced date extraction
 │   ├── search_panel.py    # Search panel with SLM summary card, verbatim hits, Copy/Open/Email
-│   ├── lists_panel.py     # Dedicated TasksPanel (Overdue/Today/Upcoming) & NotesPanel
+│   ├── lists_panel.py     # Dedicated TasksPanel (Overdue/Today/Upcoming/Completed) & NotesPanel
+│   ├── inline_editor.py   # Reusable inline entry editor widget for Tasks, Notes, and Search
 │   ├── tray.py            # KDE Plasma / freedesktop system tray controller
 │   └── main_window.py     # MainWindow orchestrating panes, lock/unlock, Export, and status bar
 ├── pyproject.toml         # PEP 621 project metadata, dependencies & optional [dev]/[slm] extras
@@ -110,7 +111,7 @@ vault-notes
 ```
 
 - **First Launch:** Choose a strong SQLCipher vault passphrase. Keep **"Save passphrase in system keyring"** checked to store it in GNOME Keyring (Seahorse) or KDE Wallet via `org.freedesktop.secrets` so future sessions unlock automatically with your desktop login keyring.
-- **Panes:** Switch cleanly between **Capture & Search**, **Tasks (N)** (grouped into **Overdue**, **Today**, **Upcoming**), and **Notes and others**.
+- **Panes & Inline Editing:** Switch cleanly between **Capture & Search**, **Tasks (N)** (grouped into **Overdue**, **Today**, **Upcoming**, and reopenable **Completed**), and **Notes and others**. Click **Edit** on any task, note, or search result to edit text or change/clear its due date inline.
 - **Auto-Lock & Backups:** Vault automatically checkpoints (`PRAGMA wal_checkpoint(TRUNCATE)`) and locks on OS suspend or KDE screen lock. You can also run `vault-notes --lock-for-backup` before Déjà Dup runs.
 - **KDE Notifications (Opt-In):** Copy `contrib/vault-notes-notify.{service,timer}` to `~/.config/systemd/user/` and run `systemctl --user enable --now vault-notes-notify.timer`.
 - **Smart Local SLM Summary (Route 3):** `vault-notes-install` detects NVIDIA CUDA (`nvidia-smi`): if `nvcc` + `cmake` are present, it builds `llama-cpp-python` natively (`-DGGML_CUDA=on -DGGML_NATIVE=on` for your exact CPU/GPU); otherwise it installs a prebuilt CUDA (`cu118`–`cu132`) or CPU wheel. `slm.py` automatically offloads all layers to GPU (`n_gpu_layers=-1`, falling back to CPU `0` if needed) while unloading VRAM/RAM when idle or locked. Route 3 streams answers live and activates automatically on synthesis questions or low-confidence search matches, or manually via **SLM Summary** in Search. *(On Debian with NVIDIA, ensure the UVM module is loaded: `sudo modprobe nvidia-current-uvm`.)*

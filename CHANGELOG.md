@@ -9,6 +9,14 @@ All notable changes to **vault-notes** are documented in this file.
 
 ---
 
+## [4.0.0] - 2026-12-24
+
+### Added
+- **Inline Entry Editing (`ui/inline_editor.py`, `db.py`, `search.py`, `ui/lists_panel.py`, `ui/search_panel.py`):** Added an **Edit** button to rows in **Tasks**, **Notes and others**, and **Search** that swaps the row inline into `InlineEntryEditor` with live date parsing, manual due-date override/clear, `Ctrl+Enter` to save, and `Esc` to cancel. Updates persist to SQLCipher, refresh FTS5 via triggers, and recompute dense embeddings.
+- **Completed Tasks & Reopening (`db.py`, `ui/lists_panel.py`):** Added `VaultDB.list_completed_tasks()` and a **Completed (N)** section at the bottom of the **Tasks** tab with checked checkboxes; unchecking any completed task reopens it immediately.
+
+---
+
 ## [3.0.0] - 2026-12-24
 
 ### Added

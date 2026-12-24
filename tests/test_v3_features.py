@@ -71,7 +71,14 @@ def test_low_confidence_search_routes_to_slm_automatically(
     search_engine,
     monkeypatch,
 ) -> None:
+    import numpy as np
+
     rec = search_engine.ingest_entry("Wifi guest passcode is winter-mint-42")
+    monkeypatch.setattr(
+        search_engine,
+        "embed_text",
+        lambda _t: np.zeros(32, dtype=np.float32).tobytes(),
+    )
     monkeypatch.setattr(search_engine._slm, "is_available", lambda: True)
     monkeypatch.setattr(
         search_engine._slm,

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from db import VaultDB, VaultLockedError
+from db import EntryRecord, VaultDB, VaultLockedError
 from search import SearchEngine, SearchHit, SearchResponse
 from ui.helpers import (
     SELECTABLE_TEXT_FLAGS,
@@ -37,6 +37,7 @@ from ui.helpers import (
     extract_hit_fields,
     extract_mailto_uri,
 )
+from ui.inline_editor import InlineEntryEditor
 
 
 class _SearchWorker(QObject):
@@ -322,8 +323,13 @@ class SearchPanel(QGroupBox):
             hit_source = str(getattr(hit, "source", ""))
             row_frame = QFrame()
             row_frame.setFrameShape(QFrame.Shape.StyledPanel)
-            row_layout = QHBoxLayout(row_frame)
-            row_layout.setContentsMargins(8, 6, 8, 6)
+            wrapper = QVBoxLayout(row_frame)
+            wrapper.setContentsMargins(8, 6, 8, 6)
+            wrapper.setSpacing(6)
+
+            view_widget = QWidget()
+            row_layout = QHBoxLayout(view_widget)
+            row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(8)
 
             body_lbl = QLabel(body_text)
@@ -398,7 +404,49 @@ class SearchPanel(QGroupBox):
                 build_copy_button(body_text),
                 alignment=Qt.AlignmentFlag.AlignTop,
             )
+            if isinstance(entry_obj, EntryRecord):
+                edit_btn = QPushButton("Edit")
+                edit_btn.setFixedWidth(56)
+                edit_btn.clicked.connect(
+                    lambda _=False, rf=row_frame, vw=view_widget, ent=entry_obj: self._edit_hit_inline(
+                        rf, vw, ent
+                    )
+                )
+                row_layout.addWidget(edit_btn, alignment=Qt.AlignmentFlag.AlignTop)
 
+            wrapper.addWidget(view_widget)
             self.search_results_layout.addWidget(row_frame)
 
         self.search_results_layout.addStretch(1)
+
+    def _edit_hit_inline(
+        self,
+        row_frame: QFrame,
+        view_widget: QWidget,
+        entry: EntryRecord,
+    ) -> None:
+        wrapper = row_frame.layout()
+        if wrapper is None:
+            return
+        view_widget.hide()
+        editor = InlineEntryEditor(
+            entry=entry,
+            db=self._db,
+            search_engine=self._search_engine,
+            is_unlocked=self._is_unlocked,
+            parent=row_frame,
+        )
+
+        def _cleanup() -> None:
+            editor.setParent(None)
+            editor.deleteLater()
+            view_widget.show()
+
+        def _on_saved(_updated: object) -> None:
+            self.data_changed.emit()
+            self._run_search()
+
+        editor.cancelled.connect(_cleanup)
+        editor.vault_locked.connect(self.vault_locked.emit)
+        editor.saved.connect(_on_saved)
+        wrapper.addWidget(editor)

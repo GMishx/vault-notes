@@ -55,6 +55,31 @@ def test_due_date_task_invariant_and_fts_sync(vault_db: VaultDB) -> None:
     assert vault_db.search_fts("runbook") == []
 
 
+def test_update_entry_and_reopen_completed_task(search_engine, vault_db: VaultDB) -> None:
+    rec = search_engine.ingest_entry("Draft report", due_date="2027-03-01", date_confidence=0.95)
+    assert rec.entry_type == "task"
+
+    # Inline edit text + clear date -> converts to note and updates FTS5
+    edited = search_engine.update_entry(rec.id, "Draft report notes https://example.org/final", due_date=None)
+    assert edited.entry_type == "link"
+    assert edited.due_date is None
+    assert vault_db.list_open_tasks() == []
+    assert vault_db.search_fts("final") != []
+
+    # Promote back to task, complete it, then reopen it
+    promoted = search_engine.update_entry(rec.id, "Submit final report", due_date="2027-03-05", date_confidence=1.0)
+    assert promoted.entry_type == "task"
+    vault_db.set_task_status(rec.id, True)
+    assert vault_db.list_open_tasks() == []
+    assert len(vault_db.list_completed_tasks()) == 1
+    assert search_engine.search("Submit final report").hits == []
+
+    vault_db.set_task_status(rec.id, False)
+    assert len(vault_db.list_open_tasks()) == 1
+    assert vault_db.list_completed_tasks() == []
+    assert len(search_engine.search("Submit final report").hits) == 1
+
+
 def test_reference_queries_sql_task_and_hybrid_rrf(search_engine) -> None:
     portal_text = (
         "IP Reservation requests on portal: "

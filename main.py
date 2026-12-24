@@ -24,7 +24,7 @@ from notifications import run_due_notification_check
 from search import SearchEngine
 from ui.main_window import MainWindow
 
-__version__ = "3.0.0"
+__version__ = "4.0.0"
 
 
 def _configure_logging() -> None:

@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vault-notes"
-version = "3.0.0"
+version = "4.0.0"
 description = "100% offline, local-first encrypted notes & task desktop app for Linux (KDE) with SQLCipher, live date extraction, and hybrid FTS5 + ONNX semantic search."
 readme = "README.md"
 license = "BSD-3-Clause"

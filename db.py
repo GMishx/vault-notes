@@ -387,6 +387,50 @@ class VaultDB:
 
             return self._get_entry_unlocked(conn, entry_id)
 
+    def update_entry(
+        self,
+        entry_id: int,
+        body_text: str,
+        due_date: str | None = None,
+        date_confidence: float = 1.0,
+    ) -> EntryRecord:
+        """Update an entry's verbatim text and due_date while preserving invariants."""
+        if not body_text or not body_text.strip():
+            raise ValueError("Entry body_text cannot be empty.")
+
+        due_iso = _normalize_iso_date(due_date)
+        non_task_type, source_ref = classify_non_task(body_text)
+        entry_type = "task" if due_iso is not None else non_task_type
+        now = _utc_now_iso()
+
+        with self._lock:
+            conn = self._require_conn()
+            self._get_entry_unlocked(conn, entry_id)
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE entries
+                    SET body_text = ?, entry_type = ?, source_ref = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (body_text, entry_type, source_ref, now, entry_id),
+                )
+                if due_iso is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO tasks (entry_id, due_date, date_confidence, status, completed_at)
+                        VALUES (?, ?, ?, 'open', NULL)
+                        ON CONFLICT(entry_id) DO UPDATE SET
+                            due_date = excluded.due_date,
+                            date_confidence = excluded.date_confidence
+                        """,
+                        (entry_id, due_iso, float(date_confidence)),
+                    )
+                else:
+                    conn.execute("DELETE FROM tasks WHERE entry_id = ?", (entry_id,))
+
+            return self._get_entry_unlocked(conn, entry_id)
+
     def delete_entry(self, entry_id: int) -> None:
         with self._lock:
             conn = self._require_conn()
@@ -402,6 +446,20 @@ class VaultDB:
                 WHERE t.status = 'open'
                 ORDER BY t.due_date ASC, e.id ASC
                 """
+            ).fetchall()
+            return [self._row_to_entry(r) for r in rows]
+
+    def list_completed_tasks(self, limit: int = 30) -> list[EntryRecord]:
+        with self._lock:
+            conn = self._require_conn()
+            rows = conn.execute(
+                f"""
+                {_SELECT_ENTRY_BASE}
+                WHERE t.status = 'done'
+                ORDER BY t.completed_at DESC, e.id DESC
+                LIMIT ?
+                """,
+                (int(limit),),
             ).fetchall()
             return [self._row_to_entry(r) for r in rows]
 

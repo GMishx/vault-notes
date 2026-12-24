@@ -211,24 +211,32 @@ class MainWindow(QMainWindow):
 
         self.workspace_tabs.addTab(capture_search_pane, "Capture and Search")
 
-        # Pane 2: Tasks (Overdue / Today / Upcoming)
+        # Pane 2: Tasks (Overdue / Today / Upcoming / Completed)
         self.tasks_panel = TasksPanel(
             db=self.db,
             is_unlocked=self.is_db_unlocked,
+            search_engine=self.search_engine,
             parent=workspace_page,
         )
         self.tasks_panel.count_changed.connect(
             lambda count: self.workspace_tabs.setTabText(1, f"Tasks ({count})")
         )
+        self.tasks_panel.data_changed.connect(
+            lambda: QTimer.singleShot(0, self.refresh_workspace)
+        )
         self.tasks_panel.vault_locked.connect(self.lock_flow)
         self.workspace_tabs.addTab(self.tasks_panel, "Tasks (0)")
-        self.workspace_tabs.setTabToolTip(1, "Tasks (Overdue / Today / Upcoming)")
+        self.workspace_tabs.setTabToolTip(1, "Tasks (Overdue / Today / Upcoming / Completed)")
 
         # Pane 3: Notes and others
         self.notes_panel = NotesPanel(
             db=self.db,
             is_unlocked=self.is_db_unlocked,
+            search_engine=self.search_engine,
             parent=workspace_page,
+        )
+        self.notes_panel.data_changed.connect(
+            lambda: QTimer.singleShot(0, self.refresh_workspace)
         )
         self.notes_panel.vault_locked.connect(self.lock_flow)
         self.workspace_tabs.addTab(self.notes_panel, "Notes and others")

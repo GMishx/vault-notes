@@ -49,6 +49,12 @@ def test_main_window_capture_override_and_task_completion(
 
     win.tasks_panel._on_task_checked(vault_db.list_open_tasks()[0].id, True)
     assert vault_db.list_open_tasks() == []
+    assert len(vault_db.list_completed_tasks()) == 1
+
+    # Reopen completed task
+    done_id = vault_db.list_completed_tasks()[0].id
+    win.tasks_panel._on_task_checked(done_id, False)
+    assert len(vault_db.list_open_tasks()) == 1
 
     # Manual lock scrubs state and keeps vault locked
     win.lock_flow()
@@ -80,3 +86,25 @@ def test_search_panel_renders_verbatim_hits(
     assert win.search_panel.search_results_layout.count() >= 2
     win.lock_flow()
     win.close()
+
+
+def test_inline_entry_editor_save_and_cancel(qapp, vault_db, search_engine) -> None:
+    from ui.inline_editor import InlineEntryEditor
+
+    rec = search_engine.ingest_entry("Initial note text", due_date=None)
+    saved_records: list[object] = []
+    editor = InlineEntryEditor(
+        entry=rec,
+        db=vault_db,
+        search_engine=search_engine,
+        is_unlocked=lambda: True,
+    )
+    editor.saved.connect(saved_records.append)
+    editor.text_edit.setPlainText("Updated task tomorrow")
+    editor._run_live_parse()
+    assert editor.due_checkbox.isChecked()
+    editor._save()
+
+    assert len(saved_records) == 1
+    assert saved_records[0].entry_type == "task"
+    assert len(vault_db.list_open_tasks()) == 1
