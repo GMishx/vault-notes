@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 from db import EntryRecord, VaultDB, VaultLockedError
 from ui.helpers import (
     SELECTABLE_TEXT_FLAGS,
+    build_open_button,
     clear_layout,
     entry_type_name,
     format_timestamp,
@@ -34,9 +34,10 @@ from ui.helpers import (
 )
 
 
-class ListsPanel(QTabWidget):
-    """Displays open tasks (Overdue / Today / Upcoming) and recent non-task entries."""
+class TasksPanel(QScrollArea):
+    """Full-height date-grouped open task checklist (Overdue / Today / Upcoming)."""
 
+    count_changed = Signal(int)
     vault_locked = Signal()
 
     def __init__(
@@ -48,40 +49,21 @@ class ListsPanel(QTabWidget):
         super().__init__(parent)
         self._db = db
         self._is_unlocked = is_unlocked
+        self.setWidgetResizable(True)
 
-        # Tab 1: Tasks (Overdue / Today / Upcoming)
-        self.tasks_scroll = QScrollArea()
-        self.tasks_scroll.setWidgetResizable(True)
-        self.tasks_container = QWidget()
-        self.tasks_layout = QVBoxLayout(self.tasks_container)
-        self.tasks_layout.setContentsMargins(8, 8, 8, 8)
+        self._container = QWidget()
+        self.tasks_layout = QVBoxLayout(self._container)
+        self.tasks_layout.setContentsMargins(10, 10, 10, 10)
         self.tasks_layout.setSpacing(6)
-        self.tasks_scroll.setWidget(self.tasks_container)
-        self.addTab(self.tasks_scroll, "Tasks (0)")
-        self.setTabToolTip(0, "Tasks (Overdue / Today / Upcoming)")
+        self.setWidget(self._container)
 
-        # Tab 2: Notes and others
-        self.notes_scroll = QScrollArea()
-        self.notes_scroll.setWidgetResizable(True)
-        self.notes_container = QWidget()
-        self.notes_layout = QVBoxLayout(self.notes_container)
-        self.notes_layout.setContentsMargins(8, 8, 8, 8)
-        self.notes_layout.setSpacing(6)
-        self.notes_scroll.setWidget(self.notes_container)
-        self.addTab(self.notes_scroll, "Notes and others")
-
-    def clear_lists(self) -> None:
+    def clear_tasks(self) -> None:
         clear_layout(self.tasks_layout)
-        clear_layout(self.notes_layout)
-        self.setTabText(0, "Tasks (0)")
+        self.count_changed.emit(0)
 
     def refresh(self) -> None:
         if not self._is_unlocked():
             return
-        self._refresh_tasks_tab()
-        self._refresh_notes_tab()
-
-    def _refresh_tasks_tab(self) -> None:
         clear_layout(self.tasks_layout)
         try:
             open_tasks = self._db.list_open_tasks()
@@ -89,10 +71,10 @@ class ListsPanel(QTabWidget):
             self.vault_locked.emit()
             return
 
-        self.setTabText(0, f"Tasks ({len(open_tasks)})")
+        self.count_changed.emit(len(open_tasks))
 
         if not open_tasks:
-            empty = QLabel("No open tasks. Add an entry with a due date above.")
+            empty = QLabel("No open tasks. Add an entry with a due date in Capture & Search.")
             empty.setTextFormat(Qt.TextFormat.PlainText)
             self.tasks_layout.addWidget(empty)
             self.tasks_layout.addStretch(1)
@@ -172,7 +154,61 @@ class ListsPanel(QTabWidget):
 
         return row_frame
 
-    def _refresh_notes_tab(self) -> None:
+    def _on_task_checked(self, entry_id: int, checked: bool) -> None:
+        if not checked or not self._is_unlocked():
+            return
+        try:
+            self._db.set_task_status(entry_id, True)
+        except VaultLockedError:
+            self.vault_locked.emit()
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, "Task Update Failed", str(exc))
+            return
+        QTimer.singleShot(0, self.refresh)
+
+    def _delete_entry(self, entry_id: int) -> None:
+        if not self._is_unlocked():
+            return
+        try:
+            self._db.delete_entry(entry_id)
+        except VaultLockedError:
+            self.vault_locked.emit()
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, "Delete Failed", str(exc))
+            return
+        QTimer.singleShot(0, self.refresh)
+
+
+class NotesPanel(QScrollArea):
+    """Full-height list of recent non-task entries (notes, links, file references)."""
+
+    vault_locked = Signal()
+
+    def __init__(
+        self,
+        db: VaultDB,
+        is_unlocked: Callable[[], bool],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._db = db
+        self._is_unlocked = is_unlocked
+        self.setWidgetResizable(True)
+
+        self._container = QWidget()
+        self.notes_layout = QVBoxLayout(self._container)
+        self.notes_layout.setContentsMargins(10, 10, 10, 10)
+        self.notes_layout.setSpacing(6)
+        self.setWidget(self._container)
+
+    def clear_notes(self) -> None:
+        clear_layout(self.notes_layout)
+
+    def refresh(self) -> None:
+        if not self._is_unlocked():
+            return
         clear_layout(self.notes_layout)
         try:
             entries = self._db.list_recent_entries(limit=50, include_tasks=False)
@@ -228,19 +264,6 @@ class ListsPanel(QTabWidget):
         row_layout.addWidget(del_btn, alignment=Qt.AlignmentFlag.AlignTop)
 
         return row_frame
-
-    def _on_task_checked(self, entry_id: int, checked: bool) -> None:
-        if not checked or not self._is_unlocked():
-            return
-        try:
-            self._db.set_task_status(entry_id, True)
-        except VaultLockedError:
-            self.vault_locked.emit()
-            return
-        except Exception as exc:
-            QMessageBox.warning(self, "Task Update Failed", str(exc))
-            return
-        QTimer.singleShot(0, self.refresh)
 
     def _delete_entry(self, entry_id: int) -> None:
         if not self._is_unlocked():

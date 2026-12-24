@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout
 
 from parser import EntryType, classify_non_task
@@ -107,6 +108,24 @@ def build_copy_button(text_to_copy: str) -> QPushButton:
 
     copy_btn.clicked.connect(_on_copy)
     return copy_btn
+
+
+def build_open_button(source_ref: str, entry_type: str) -> QPushButton:
+    """Create an Open button that opens URLs or local paths via xdg-open/KDE."""
+    open_btn = QPushButton("Open")
+    open_btn.setFixedWidth(60)
+    open_btn.setToolTip(f"Open {source_ref}")
+
+    def _on_open() -> None:
+        if entry_type == "FILE_REF":
+            target = Path(source_ref).expanduser()
+            url = QUrl.fromLocalFile(str(target))
+        else:
+            url = QUrl.fromUserInput(source_ref)
+        QDesktopServices.openUrl(url)
+
+    open_btn.clicked.connect(_on_open)
+    return open_btn
 
 
 def make_vault_icon(unlocked: bool = True) -> QIcon:

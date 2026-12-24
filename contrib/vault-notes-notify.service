@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Gaurav Mishra and Gemini 4 family.
+
+[Unit]
+Description=Vault Notes due-task KDE notification check
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/vault-notes --notify-due

@@ -3,21 +3,11 @@ SPDX-License-Identifier: BSD-3-Clause
 Copyright (c) 2026 Gaurav Mishra and Gemini 4 family.
 -->
 
-# vault-notes — v2 & v3 Roadmap / Future Ideas
+# vault-notes — v3 Roadmap & Future Ideas
+
+The capabilities below are deferred to **v3** (v2.0.0 shipped dedicated workspace panes, `STDOUT` logging, bottom-right version+SHA status bar, `vault-notes.sh` + `--install-desktop`, D-Bus suspend/screen-lock auto-lock, `--lock-for-backup`, `Open` on search hits, and `--notify-due` KDE notifications).
 
 ---
-
-## v2 Scope (In Progress)
-1. **STDOUT Logging & Version Status Bar:** Console-only `logging` (`sys.stdout`, no log files) and bottom-right version + 5-char git SHA badge.
-2. **Dedicated Workspace Panes:** Separate **Capture & Search**, **Tasks**, and **Notes and others** into distinct top-level views so long task lists stay uncluttered.
-3. **Easy App Startup:** One-command launcher script + KDE `.desktop` launcher / Autostart template.
-4. **OS Sleep / Screen-Lock Auto-Lock & Déjà Dup Pre-Backup Hook**
-5. **Action Helpers & Richer Export** (`xdg-open`, `mailto:`, Markdown/encrypted export)
-6. **KDE Plasma Push Notifications** (`systemd --user` timer + `org.freedesktop.Notifications`)
-
----
-
-## Deferred to v3
 
 ## 1. Automated Test Suite (`pytest` + `pytest-qt`)
 Explicitly deferred from v1. Introduce a comprehensive automated test suite covering:
@@ -34,21 +24,7 @@ Extend `search.py` with an optional third route powered by a small quantized GGU
 
 ---
 
-## 3. KDE Plasma Push Notifications
-Add opt-in desktop reminders while preserving the zero-daemon idle footprint when disabled:
-- Lightweight `systemd --user` timer (e.g., morning digest at 09:00 and afternoon check) or Qt D-Bus notification (`org.freedesktop.Notifications` / `notify-send`) summarizing **Overdue** and **Today** open task counts when the vault keyring secret is unlocked.
-
----
-
-## 4. Action Helpers & Richer Export
-Enhance day-to-day ergonomics around stored references and portability:
-- **1-Click Open Helpers:** Optional action buttons next to `link` and `file_ref` results invoking `xdg-open` (opening URLs in the default browser or revealing local files/directories in Dolphin).
+## 3. Additional Action Helpers & Richer Export
+Enhance day-to-day ergonomics around stored references and portability (building on the `Open` button shipped in v2.0.0):
 - **Quick Email Draft (`mailto:`):** Optional helper on follow-up tasks to pre-populate a `mailto:` draft in the user's mail client.
 - **Export Utilities:** Encrypted backup bundle export and explicit, user-confirmed Markdown export for selected entries or task lists.
-
----
-
-## 5. OS Sleep / Screen-Lock Auto-Lock & Déjà Dup Pre-Backup Hook
-Harden operational security and backup automation across desktop lifecycle events:
-- **Automatic Vault Lock on Suspend / Screen Lock:** Subscribe on the session/system D-Bus to `org.freedesktop.login1.Manager.PrepareForSleep` and KDE Plasma `org.freedesktop.ScreenSaver.ActiveChanged` signals so the SQLCipher connection is checkpointed (`PRAGMA wal_checkpoint(TRUNCATE)`) and wiped from memory automatically before suspend or screen lock.
-- **Déjà Dup Pre-Backup Hook:** Provide a small helper script / D-Bus command (`lock-for-backup`) that triggers an immediate WAL truncate checkpoint prior to scheduled Déjà Dup runs even if the app window was left unlocked.

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QFont
 from PySide6.QtWidgets import (
@@ -15,9 +17,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
-    QSplitter,
     QStackedWidget,
     QSystemTrayIcon,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -32,9 +34,11 @@ from search import SearchEngine
 from ui.capture_panel import CapturePanel
 from ui.dialogs import PassphraseDialog
 from ui.helpers import make_vault_icon
-from ui.lists_panel import ListsPanel
+from ui.lists_panel import NotesPanel, TasksPanel
 from ui.search_panel import SearchPanel
 from ui.tray import VaultTrayController
+
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
@@ -168,42 +172,60 @@ class MainWindow(QMainWindow):
         header_row.addWidget(self.lock_btn)
         ws_layout.addLayout(header_row)
 
+        self.workspace_tabs = QTabWidget(workspace_page)
+
+        # Pane 1: Capture & Search
+        capture_search_pane = QWidget()
+        cs_layout = QVBoxLayout(capture_search_pane)
+        cs_layout.setContentsMargins(6, 8, 6, 6)
+        cs_layout.setSpacing(10)
+
         self.capture_panel = CapturePanel(
             search_engine=self.search_engine,
             is_unlocked=self.is_db_unlocked,
-            parent=workspace_page,
+            parent=capture_search_pane,
         )
         self.capture_panel.entry_saved.connect(self.refresh_workspace)
         self.capture_panel.vault_locked.connect(self.lock_flow)
-        ws_layout.addWidget(self.capture_panel)
-
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.setChildrenCollapsible(False)
+        cs_layout.addWidget(self.capture_panel)
 
         self.search_panel = SearchPanel(
             db=self.db,
             search_engine=self.search_engine,
             is_unlocked=self.is_db_unlocked,
-            parent=workspace_page,
+            parent=capture_search_pane,
         )
         self.search_panel.data_changed.connect(
             lambda: QTimer.singleShot(0, self.refresh_workspace)
         )
         self.search_panel.vault_locked.connect(self.lock_flow)
-        splitter.addWidget(self.search_panel)
+        cs_layout.addWidget(self.search_panel, stretch=1)
 
-        self.lists_panel = ListsPanel(
+        self.workspace_tabs.addTab(capture_search_pane, "Capture & Search")
+
+        # Pane 2: Tasks (Overdue / Today / Upcoming)
+        self.tasks_panel = TasksPanel(
             db=self.db,
             is_unlocked=self.is_db_unlocked,
             parent=workspace_page,
         )
-        self.lists_panel.vault_locked.connect(self.lock_flow)
-        splitter.addWidget(self.lists_panel)
+        self.tasks_panel.count_changed.connect(
+            lambda count: self.workspace_tabs.setTabText(1, f"Tasks ({count})")
+        )
+        self.tasks_panel.vault_locked.connect(self.lock_flow)
+        self.workspace_tabs.addTab(self.tasks_panel, "Tasks (0)")
+        self.workspace_tabs.setTabToolTip(1, "Tasks (Overdue / Today / Upcoming)")
 
-        splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 3)
+        # Pane 3: Notes and others
+        self.notes_panel = NotesPanel(
+            db=self.db,
+            is_unlocked=self.is_db_unlocked,
+            parent=workspace_page,
+        )
+        self.notes_panel.vault_locked.connect(self.lock_flow)
+        self.workspace_tabs.addTab(self.notes_panel, "Notes and others")
 
-        ws_layout.addWidget(splitter, stretch=1)
+        ws_layout.addWidget(self.workspace_tabs, stretch=1)
         return workspace_page
 
     def show_and_activate(self) -> None:
@@ -243,10 +265,16 @@ class MainWindow(QMainWindow):
         if self.tray is not None:
             self.tray.update_state(unlocked, icon)
 
+    def handle_os_lock_request(self, reason: str) -> None:
+        if self.is_db_unlocked():
+            logger.info("Auto-locking vault (%s).", reason)
+        self.lock_flow()
+
     def refresh_workspace(self) -> None:
         if not self.is_db_unlocked():
             return
-        self.lists_panel.refresh()
+        self.tasks_panel.refresh()
+        self.notes_panel.refresh()
 
     def unlock_flow(
         self,
@@ -270,11 +298,13 @@ class MainWindow(QMainWindow):
                 if saved:
                     try:
                         self.db.unlock(saved)
+                        logger.info("Vault unlocked via OS keyring.")
                         self._sync_lock_state_ui()
                         self.refresh_workspace()
                         self.capture_panel.focus_input()
                         return True
                     except VaultUnlockError:
+                        logger.warning("Saved keyring passphrase rejected; clearing.")
                         clear_saved_passphrase()
                         last_error = (
                             "Saved keyring passphrase was rejected. "
@@ -311,6 +341,7 @@ class MainWindow(QMainWindow):
                 if save_to_keyring:
                     save_passphrase(pw)
 
+                logger.info("Vault unlocked via passphrase dialog.")
                 self._sync_lock_state_ui()
                 self.refresh_workspace()
                 self.capture_panel.focus_input()
@@ -319,6 +350,7 @@ class MainWindow(QMainWindow):
             self._unlock_in_progress = False
 
     def lock_flow(self) -> None:
+        was_unlocked = self.is_db_unlocked()
         self._manually_locked = True
         self.capture_panel.stop_timer()
         try:
@@ -333,9 +365,12 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
+        if was_unlocked:
+            logger.info("Vault locked and UI state cleared.")
         self.capture_panel.reset_controls(clear_text=True)
         self.search_panel.clear_results()
-        self.lists_panel.clear_lists()
+        self.tasks_panel.clear_tasks()
+        self.notes_panel.clear_notes()
         self._sync_lock_state_ui()
 
     def on_about_to_quit(self) -> None:

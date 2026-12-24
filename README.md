@@ -22,22 +22,27 @@ A 100% offline, local-first personal memory and dated-task desktop app for **Deb
 
 ```text
 vault-notes/
-├── main.py                # CLI entrypoint for the PySide6 desktop & KDE Plasma tray app
+├── main.py                # CLI entrypoint, STDOUT logging, desktop installer, lifecycle hooks
+├── vault-notes.sh         # One-command launcher auto-detecting pyenv / venv Python
 ├── db.py                  # SQLCipher AES-256 storage, FTS5 triggers, WAL truncate checkpointing
 ├── parser.py              # Live URL/path extraction, date detection, confidence, due_date <=> task rule
 ├── search.py              # 2-way query router: deterministic task SQL + FTS5/ONNX RRF hybrid search
 ├── keyring_auth.py        # D-Bus Secret Service (Seahorse / KDE Wallet) passphrase helper
+├── lifecycle.py           # D-Bus suspend/screen-lock auto-lock & Déjà Dup UNIX socket hook
+├── notifications.py       # Opt-in KDE Plasma due-task notifications (--notify-due)
+├── contrib/               # Optional systemd --user notification service & timer templates
 ├── ui/
 │   ├── __init__.py        # UI package marker
-│   ├── helpers.py         # Formatting helpers, clipboard Copy button, icon renderer
+│   ├── helpers.py         # Formatting helpers, clipboard Copy/Open buttons, icon renderer
 │   ├── dialogs.py         # Modal vault creation & unlock passphrase dialog
 │   ├── capture_panel.py   # Quick Capture widget with live debounced date extraction
-│   ├── search_panel.py    # Search panel with verbatim results, Copy, and task checkboxes
-│   ├── lists_panel.py     # Tabbed Tasks (Overdue / Today / Upcoming) & Notes and others
+│   ├── search_panel.py    # Search panel with verbatim results, Copy/Open, and task checkboxes
+│   ├── lists_panel.py     # Dedicated TasksPanel (Overdue/Today/Upcoming) & NotesPanel
 │   ├── tray.py            # KDE Plasma / freedesktop system tray controller
-│   └── main_window.py     # MainWindow orchestrating lock/unlock flows and panels
+│   └── main_window.py     # MainWindow orchestrating panes, lock/unlock, and version status bar
 ├── requirements.txt       # Python runtime dependencies
 ├── LICENSE                # BSD-3-Clause license
+├── CHANGELOG.md           # Release changelog
 ├── docs/
 │   ├── requirements.md    # v1 functional & non-functional requirements
 │   ├── adr-001.md         # Architecture Decision Record (v1)
@@ -84,13 +89,22 @@ python3 -c "from fastembed import TextEmbedding; list(TextEmbedding('BAAI/bge-sm
 
 ## Running the App
 
+Quickest way (auto-detects your `vault-notes` pyenv/venv):
+
 ```bash
-python3 main.py
+./vault-notes.sh
+```
+
+Or install a KDE Application Launcher entry + `~/.local/bin/vault-notes` symlink (add `--autostart` to start minimized in the KDE tray on login):
+
+```bash
+./vault-notes.sh --install-desktop --autostart
 ```
 
 - **First Launch:** Choose a strong SQLCipher vault passphrase. Keep **"Save passphrase in system keyring"** checked to store it in GNOME Keyring (Seahorse) or KDE Wallet via `org.freedesktop.secrets` so future sessions unlock automatically with your desktop login keyring.
-- **Capture & Tasks:** Type any note, URL, file path, or task. Detected dates appear live in the date bar (`due_date <=> task` invariant); override or clear the date at any time before saving. Open tasks are grouped under **Overdue**, **Today**, and **Upcoming** so upcoming items can be completed preemptively.
-- **Search:** Ask schedule questions (e.g., `Do I have any task for today?`) for exact SQL filtering or topic queries (e.g., `Reserve IP`) for hybrid FTS5 + semantic recall with verbatim URLs/paths, a `Copy` button, and interactive task checkboxes.
+- **Panes:** Switch cleanly between **Capture & Search**, **Tasks (N)** (grouped into **Overdue**, **Today**, **Upcoming**), and **Notes and others**.
+- **Auto-Lock & Backups:** Vault automatically checkpoints (`PRAGMA wal_checkpoint(TRUNCATE)`) and locks on OS suspend or KDE screen lock. You can also run `vault-notes --lock-for-backup` before Déjà Dup runs.
+- **KDE Notifications (Opt-In):** Copy `contrib/vault-notes-notify.{service,timer}` to `~/.config/systemd/user/` and run `systemctl --user enable --now vault-notes-notify.timer`.
 
 ---
 

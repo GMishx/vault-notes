@@ -31,6 +31,7 @@ from search import SearchEngine, SearchHit, SearchResponse
 from ui.helpers import (
     SELECTABLE_TEXT_FLAGS,
     build_copy_button,
+    build_open_button,
     clear_layout,
     extract_hit_fields,
 )
@@ -224,6 +225,14 @@ class SearchPanel(QGroupBox):
                 row_layout.addWidget(score_lbl, alignment=Qt.AlignmentFlag.AlignTop)
 
             row_layout.addWidget(body_lbl, stretch=1)
+            entry_obj = getattr(hit, "entry", None)
+            source_ref = getattr(entry_obj, "source_ref", None)
+            if source_ref:
+                open_type = "FILE_REF" if str(source_ref).startswith(("/", "~", "./")) else "LINK"
+                row_layout.addWidget(
+                    build_open_button(str(source_ref), open_type),
+                    alignment=Qt.AlignmentFlag.AlignTop,
+                )
             row_layout.addWidget(
                 build_copy_button(body_text),
                 alignment=Qt.AlignmentFlag.AlignTop,
