@@ -24,7 +24,7 @@ from notifications import run_due_notification_check
 from search import SearchEngine
 from ui.main_window import MainWindow
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 
 
 def _configure_logging() -> None:
@@ -94,61 +94,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Check overdue/today tasks via OS keyring, send a KDE notification, and exit.",
     )
-    parser.add_argument(
-        "--install-desktop",
-        action="store_true",
-        help="Install KDE application menu entry (~/.local/share/applications/vault-notes.desktop).",
-    )
-    parser.add_argument(
-        "--autostart",
-        action="store_true",
-        help="Used with --install-desktop to also enable KDE login autostart (--start-hidden).",
-    )
     return parser
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return _build_arg_parser().parse_args(argv)
-
-
-def _install_desktop_entries(autostart: bool = False) -> None:
-    """Install user-local .desktop launcher (and optional KDE autostart)."""
-    launcher = APP_DIR / "vault-notes.sh"
-    apps_dir = Path.home() / ".local" / "share" / "applications"
-    apps_dir.mkdir(parents=True, exist_ok=True)
-    desktop_body = (
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=Vault Notes\n"
-        "Comment=Offline encrypted personal memory & task vault\n"
-        f"Exec={launcher}\n"
-        f"Path={APP_DIR}\n"
-        "Icon=document-edit\n"
-        "Terminal=false\n"
-        "Categories=Office;Utility;\n"
-    )
-    (apps_dir / "vault-notes.desktop").write_text(desktop_body, encoding="utf-8")
-
-    local_bin = Path.home() / ".local" / "bin"
-    local_bin.mkdir(parents=True, exist_ok=True)
-    bin_link = local_bin / "vault-notes"
-    if bin_link.is_symlink() or bin_link.exists():
-        bin_link.unlink()
-    bin_link.symlink_to(launcher)
-
-    if autostart:
-        auto_dir = Path.home() / ".config" / "autostart"
-        auto_dir.mkdir(parents=True, exist_ok=True)
-        auto_body = desktop_body.replace(
-            f"Exec={launcher}\n",
-            f"Exec={launcher} --start-hidden\n",
-        )
-        (auto_dir / "vault-notes.desktop").write_text(auto_body, encoding="utf-8")
-
-    print(f"Installed launcher: {apps_dir / 'vault-notes.desktop'}")
-    print(f"Installed CLI link: {bin_link}")
-    if autostart:
-        print(f"Installed autostart: {Path.home() / '.config' / 'autostart' / 'vault-notes.desktop'}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -160,10 +110,6 @@ def main(argv: list[str] | None = None) -> int:
 
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     args, remaining = _build_arg_parser().parse_known_args(raw_argv)
-
-    if args.install_desktop:
-        _install_desktop_entries(autostart=args.autostart)
-        return 0
 
     if args.lock_for_backup:
         return 0 if send_lock_for_backup() else 1

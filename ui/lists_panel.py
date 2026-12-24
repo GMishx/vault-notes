@@ -52,6 +52,7 @@ class TasksPanel(QScrollArea):
         self.setWidgetResizable(True)
 
         self._container = QWidget()
+        self._container.setMinimumWidth(0)
         self.tasks_layout = QVBoxLayout(self._container)
         self.tasks_layout.setContentsMargins(10, 10, 10, 10)
         self.tasks_layout.setSpacing(6)
@@ -198,6 +199,7 @@ class NotesPanel(QScrollArea):
         self.setWidgetResizable(True)
 
         self._container = QWidget()
+        self._container.setMinimumWidth(0)
         self.notes_layout = QVBoxLayout(self._container)
         self.notes_layout.setContentsMargins(10, 10, 10, 10)
         self.notes_layout.setSpacing(6)

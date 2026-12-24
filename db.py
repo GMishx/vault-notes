@@ -217,6 +217,12 @@ class VaultDB:
 
             self._conn = conn
 
+    def checkpoint(self) -> None:
+        """Flush WAL frames into the main encrypted SQLCipher file."""
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
     def lock(self) -> None:
         with self._lock:
             if self._conn is None:

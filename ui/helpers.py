@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
+import re
+from urllib.parse import quote
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QPolygonF
@@ -126,6 +128,33 @@ def build_open_button(source_ref: str, entry_type: str) -> QPushButton:
 
     open_btn.clicked.connect(_on_open)
     return open_btn
+
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_EMAIL_TASK_CUE_RE = re.compile(r"\b(?:email|e-mail|mail|follow-?up|followup)\b", re.IGNORECASE)
+
+
+def extract_mailto_uri(body_text: str) -> str | None:
+    """Build a mailto: URI if the text contains an email address or email/follow-up cue."""
+    email_match = _EMAIL_RE.search(body_text)
+    if email_match:
+        addr = email_match.group(0)
+    elif _EMAIL_TASK_CUE_RE.search(body_text):
+        addr = ""
+    else:
+        return None
+    subject = quote("Follow-up")
+    body = quote(body_text)
+    return f"mailto:{addr}?subject={subject}&body={body}"
+
+
+def build_mailto_button(mailto_uri: str) -> QPushButton:
+    """Create an Email button that opens a pre-populated mailto: draft."""
+    btn = QPushButton("Email")
+    btn.setFixedWidth(60)
+    btn.setToolTip("Open pre-filled email draft (mailto:)")
+    btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(mailto_uri)))
+    return btn
 
 
 def make_vault_icon(unlocked: bool = True) -> QIcon:

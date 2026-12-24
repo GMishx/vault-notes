@@ -9,6 +9,18 @@ All notable changes to **vault-notes** are documented in this file.
 
 ---
 
+## [3.0.0] - 2026-12-24
+
+### Added
+- **PEP 621 Packaging & Dedicated Installer (`pyproject.toml`, `installer.py`):** Migrated to `pyproject.toml` (`[dev]` and `[slm]` extras, `tests` package included, and `[project.scripts]` entrypoints `vault-notes` and `vault-notes-install`). Moved embedding warmup (`BAAI/bge-small-en-v1.5`), GPU-aware `llama-cpp-python` + GGUF setup, and KDE `.desktop`/autostart installation into `vault-notes-install` (`installer.py`), keeping `main.py` purely for app runtime.
+- **Smart GPU Offload (`installer.py`, `slm.py`):** `vault-notes-install` detects NVIDIA CUDA (`nvidia-smi`), builds `llama-cpp-python` natively with `-DGGML_CUDA=on -DGGML_NATIVE=on` when `nvcc` + `cmake` are present (avoiding AVX-512 mismatches on prebuilt wheels) or falls back across prebuilt `cu132`–`cu118` / `cpu` wheels. `LocalSLM` automatically sets `n_gpu_layers=-1` (overridable via `VAULT_NOTES_SLM_GPU_LAYERS`, with automatic CPU fallback) while still unloading VRAM/RAM when idle or locked.
+- **Automated Test Suite (`tests/`):** Added unit tests for `parser.py`, SQLCipher + FTS5/RRF integration tests for `db.py` & `search.py`, headless Qt widget tests (`QT_QPA_PLATFORM=offscreen`) for `ui/`, and v3 feature tests for export, `mailto:`, GPU detection, and SLM Route 3 (including automatic low-confidence fallback).
+- **On-Demand Local Quantized SLM (`slm.py`, `search.py`, `ui/search_panel.py`):** Replaced `_route_slm_stub()` with Route 3 (`LocalSLM` via `llama-cpp-python` + `.gguf` in `data/models/`), added automatic Route 3 fallback when hybrid search confidence is below `0.45` (or when no hybrid hits match), and added **live streaming SLM responses** via a non-blocking `QThread` worker (`stream=True`).
+- **Export Utilities (`export.py`, `db.py`, `ui/main_window.py`):** Added `VaultDB.checkpoint()` and an **Export** dialog supporting plaintext Markdown (`.md`, with confirmation prompt) and checkpointed encrypted SQLCipher backup copies (`.db`).
+- **Quick Email Draft (`mailto:`):** Added `extract_mailto_uri()` and an **Email** button on follow-up/email task hits in `SearchPanel`.
+
+---
+
 ## [2.0.0] - 2026-12-24
 
 ### Added

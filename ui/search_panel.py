@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, QThread, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -31,10 +31,49 @@ from search import SearchEngine, SearchHit, SearchResponse
 from ui.helpers import (
     SELECTABLE_TEXT_FLAGS,
     build_copy_button,
+    build_mailto_button,
     build_open_button,
     clear_layout,
     extract_hit_fields,
+    extract_mailto_uri,
 )
+
+
+class _SearchWorker(QObject):
+    """Runs SearchEngine.search() off the UI thread so SLM tokens stream live."""
+
+    token_received = Signal(int, str)
+    finished = Signal(int, object)
+    vault_locked = Signal(int)
+    failed = Signal(int, str)
+
+    def __init__(
+        self,
+        generation: int,
+        search_engine: SearchEngine,
+        query: str,
+        use_slm: bool,
+    ) -> None:
+        super().__init__()
+        self._generation = generation
+        self._search_engine = search_engine
+        self._query = query
+        self._use_slm = use_slm
+
+    def run(self) -> None:
+        try:
+            resp = self._search_engine.search(
+                self._query,
+                ref_date=date.today(),
+                limit=15,
+                use_slm=self._use_slm,
+                on_token=lambda tok: self.token_received.emit(self._generation, tok),
+            )
+            self.finished.emit(self._generation, resp)
+        except VaultLockedError:
+            self.vault_locked.emit(self._generation)
+        except Exception as exc:
+            self.failed.emit(self._generation, str(exc))
 
 
 class SearchPanel(QGroupBox):
@@ -54,6 +93,11 @@ class SearchPanel(QGroupBox):
         self._db = db
         self._search_engine = search_engine
         self._is_unlocked = is_unlocked
+        self._search_generation = 0
+        self._active_thread: QThread | None = None
+        self._active_worker: _SearchWorker | None = None
+        self._stream_label: QLabel | None = None
+        self._stream_chunks: list[str] = []
 
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
@@ -70,6 +114,12 @@ class SearchPanel(QGroupBox):
         self.search_btn.clicked.connect(self._run_search)
         search_bar.addWidget(self.search_btn)
 
+        self.slm_checkbox = QCheckBox("SLM Summary")
+        self.slm_checkbox.setToolTip(
+            "Use on-demand local GGUF SLM (Route 3) if installed in data/models/"
+        )
+        search_bar.addWidget(self.slm_checkbox)
+
         self.search_clear_btn = QPushButton("Clear")
         self.search_clear_btn.clicked.connect(self.clear_results)
         search_bar.addWidget(self.search_clear_btn)
@@ -85,6 +135,7 @@ class SearchPanel(QGroupBox):
         self.search_scroll = QScrollArea()
         self.search_scroll.setWidgetResizable(True)
         self.search_results_container = QWidget()
+        self.search_results_container.setMinimumWidth(0)
         self.search_results_layout = QVBoxLayout(self.search_results_container)
         self.search_results_layout.setContentsMargins(6, 6, 6, 6)
         self.search_results_layout.setSpacing(6)
@@ -92,12 +143,47 @@ class SearchPanel(QGroupBox):
         layout.addWidget(self.search_scroll, stretch=1)
 
     def clear_results(self) -> None:
+        self._search_generation += 1
+        self._stream_label = None
+        self._stream_chunks.clear()
         self.search_input.clear()
         self.route_label.setText(
             "Enter a question or keyword to search your encrypted vault."
         )
         clear_layout(self.search_results_layout)
         self.search_results_layout.addStretch(1)
+
+    def _ensure_stream_card(self) -> QLabel:
+        if self._stream_label is not None:
+            return self._stream_label
+        clear_layout(self.search_results_layout)
+        synth_frame = QFrame()
+        synth_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        synth_frame.setStyleSheet(
+            "QFrame { border: 1px solid #14b8a6; border-radius: 4px; "
+            "background-color: rgba(20, 184, 166, 0.08); }"
+        )
+        synth_layout = QVBoxLayout(synth_frame)
+        synth_layout.setContentsMargins(10, 8, 10, 8)
+        synth_layout.setSpacing(4)
+
+        synth_hdr = QLabel("SLM Summary (grounded on retrieved entries below)")
+        h_font = QFont(synth_hdr.font())
+        h_font.setBold(True)
+        synth_hdr.setFont(h_font)
+        synth_layout.addWidget(synth_hdr)
+
+        synth_body = QLabel()
+        synth_body.setTextFormat(Qt.TextFormat.PlainText)
+        synth_body.setWordWrap(True)
+        synth_body.setMinimumWidth(0)
+        synth_body.setTextInteractionFlags(SELECTABLE_TEXT_FLAGS)
+        synth_layout.addWidget(synth_body)
+
+        self.search_results_layout.addWidget(synth_frame)
+        self.search_results_layout.addStretch(1)
+        self._stream_label = synth_body
+        return synth_body
 
     def _run_search(self) -> None:
         if not self._is_unlocked():
@@ -107,27 +193,70 @@ class SearchPanel(QGroupBox):
             self.clear_results()
             return
 
+        self._search_generation += 1
+        gen = self._search_generation
+        self._stream_label = None
+        self._stream_chunks.clear()
         self.search_btn.setEnabled(False)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            resp: SearchResponse = self._search_engine.search(
-                query, ref_date=date.today(), limit=15
-            )
-        except VaultLockedError:
-            self.vault_locked.emit()
-            return
-        except Exception as exc:
-            QMessageBox.warning(self, "Search Failed", str(exc))
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
-            self.search_btn.setEnabled(True)
+        self.route_label.setText("Searching...")
 
+        thread = QThread(self)
+        worker = _SearchWorker(
+            generation=gen,
+            search_engine=self._search_engine,
+            query=query,
+            use_slm=self.slm_checkbox.isChecked(),
+        )
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.token_received.connect(self._on_stream_token)
+        worker.finished.connect(self._on_search_finished)
+        worker.vault_locked.connect(self._on_search_vault_locked)
+        worker.failed.connect(self._on_search_failed)
+
+        for sig in (worker.finished, worker.vault_locked, worker.failed):
+            sig.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+
+        self._active_thread = thread
+        self._active_worker = worker
+        thread.start()
+
+    def _on_stream_token(self, generation: int, token: str) -> None:
+        if generation != self._search_generation or not self._is_unlocked():
+            return
+        if not self._stream_chunks:
+            self.route_label.setText("Route: slm — streaming grounded answer...")
+        self._stream_chunks.append(token)
+        lbl = self._ensure_stream_card()
+        lbl.setText("".join(self._stream_chunks).lstrip())
+
+    def _on_search_finished(self, generation: int, resp_obj: object) -> None:
+        if generation != self._search_generation:
+            return
+        self.search_btn.setEnabled(True)
+        self._stream_label = None
+        self._stream_chunks.clear()
+        resp: SearchResponse = resp_obj  # type: ignore[assignment]
         self.route_label.setText(
             f"Route: {resp.route} — {resp.route_reason} ({len(resp.hits)} result"
             f"{'' if len(resp.hits) == 1 else 's'})"
         )
-        self._render_hits(resp.hits)
+        self._render_hits(resp.hits, synthesis=resp.synthesis)
+
+    def _on_search_vault_locked(self, generation: int) -> None:
+        if generation != self._search_generation:
+            return
+        self.search_btn.setEnabled(True)
+        self.vault_locked.emit()
+
+    def _on_search_failed(self, generation: int, err: str) -> None:
+        if generation != self._search_generation:
+            return
+        self.search_btn.setEnabled(True)
+        QMessageBox.warning(self, "Search Failed", err)
 
     def _on_search_task_toggled(
         self,
@@ -151,8 +280,32 @@ class SearchPanel(QGroupBox):
         body_lbl.setFont(font)
         self.data_changed.emit()
 
-    def _render_hits(self, hits: list[SearchHit]) -> None:
+    def _render_hits(self, hits: list[SearchHit], synthesis: str | None = None) -> None:
         clear_layout(self.search_results_layout)
+
+        if synthesis:
+            synth_frame = QFrame()
+            synth_frame.setFrameShape(QFrame.Shape.StyledPanel)
+            synth_frame.setStyleSheet(
+                "QFrame { border: 1px solid #14b8a6; border-radius: 4px; "
+                "background-color: rgba(20, 184, 166, 0.08); }"
+            )
+            synth_layout = QVBoxLayout(synth_frame)
+            synth_layout.setContentsMargins(10, 8, 10, 8)
+            synth_layout.setSpacing(4)
+
+            synth_hdr = QLabel("SLM Summary (grounded on retrieved entries below)")
+            h_font = QFont(synth_hdr.font())
+            h_font.setBold(True)
+            synth_hdr.setFont(h_font)
+            synth_layout.addWidget(synth_hdr)
+
+            synth_body = QLabel(synthesis)
+            synth_body.setTextFormat(Qt.TextFormat.PlainText)
+            synth_body.setWordWrap(True)
+            synth_body.setTextInteractionFlags(SELECTABLE_TEXT_FLAGS)
+            synth_layout.addWidget(synth_body)
+            self.search_results_layout.addWidget(synth_frame)
 
         if not hits:
             empty = QLabel("No matching entries found.")
@@ -176,9 +329,10 @@ class SearchPanel(QGroupBox):
             body_lbl = QLabel(body_text)
             body_lbl.setTextFormat(Qt.TextFormat.PlainText)
             body_lbl.setWordWrap(True)
+            body_lbl.setMinimumWidth(0)
             body_lbl.setTextInteractionFlags(SELECTABLE_TEXT_FLAGS)
             body_lbl.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
 
             if entry_type == "TASK" and isinstance(entry_id, int):
@@ -225,6 +379,13 @@ class SearchPanel(QGroupBox):
                 row_layout.addWidget(score_lbl, alignment=Qt.AlignmentFlag.AlignTop)
 
             row_layout.addWidget(body_lbl, stretch=1)
+            if entry_type == "TASK":
+                mailto_uri = extract_mailto_uri(body_text)
+                if mailto_uri:
+                    row_layout.addWidget(
+                        build_mailto_button(mailto_uri),
+                        alignment=Qt.AlignmentFlag.AlignTop,
+                    )
             entry_obj = getattr(hit, "entry", None)
             source_ref = getattr(entry_obj, "source_ref", None)
             if source_ref:

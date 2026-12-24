@@ -22,25 +22,29 @@ A 100% offline, local-first personal memory and dated-task desktop app for **Deb
 
 ```text
 vault-notes/
-├── main.py                # CLI entrypoint, STDOUT logging, desktop installer, lifecycle hooks
+├── main.py                # Runtime CLI entrypoint, STDOUT logging, lifecycle hooks
+├── installer.py           # Post-install bootstrap: embedding warmup, GPU-aware SLM & KDE setup
 ├── vault-notes.sh         # One-command launcher auto-detecting pyenv / venv Python
 ├── db.py                  # SQLCipher AES-256 storage, FTS5 triggers, WAL truncate checkpointing
 ├── parser.py              # Live URL/path extraction, date detection, confidence, due_date <=> task rule
-├── search.py              # 2-way query router: deterministic task SQL + FTS5/ONNX RRF hybrid search
+├── search.py              # 3-way query router: deterministic SQL, FTS5/ONNX RRF hybrid, local SLM
+├── slm.py                 # Optional lazy-loaded/idle-unloaded local GGUF SLM (Route 3)
+├── export.py              # Markdown and checkpointed encrypted vault backup export
 ├── keyring_auth.py        # D-Bus Secret Service (Seahorse / KDE Wallet) passphrase helper
 ├── lifecycle.py           # D-Bus suspend/screen-lock auto-lock & Déjà Dup UNIX socket hook
 ├── notifications.py       # Opt-in KDE Plasma due-task notifications (--notify-due)
 ├── contrib/               # Optional systemd --user notification service & timer templates
+├── tests/                 # Pytest unit, SQLCipher/search integration & headless Qt widget tests
 ├── ui/
 │   ├── __init__.py        # UI package marker
-│   ├── helpers.py         # Formatting helpers, clipboard Copy/Open buttons, icon renderer
+│   ├── helpers.py         # Formatting helpers, Copy/Open/Email(mailto:) buttons, icon renderer
 │   ├── dialogs.py         # Modal vault creation & unlock passphrase dialog
 │   ├── capture_panel.py   # Quick Capture widget with live debounced date extraction
-│   ├── search_panel.py    # Search panel with verbatim results, Copy/Open, and task checkboxes
+│   ├── search_panel.py    # Search panel with SLM summary card, verbatim hits, Copy/Open/Email
 │   ├── lists_panel.py     # Dedicated TasksPanel (Overdue/Today/Upcoming) & NotesPanel
 │   ├── tray.py            # KDE Plasma / freedesktop system tray controller
-│   └── main_window.py     # MainWindow orchestrating panes, lock/unlock, and version status bar
-├── requirements.txt       # Python runtime dependencies
+│   └── main_window.py     # MainWindow orchestrating panes, lock/unlock, Export, and status bar
+├── pyproject.toml         # PEP 621 project metadata, dependencies & optional [dev]/[slm] extras
 ├── LICENSE                # BSD-3-Clause license
 ├── CHANGELOG.md           # Release changelog
 ├── docs/
@@ -69,42 +73,45 @@ cd vault-notes
 # If pyenv-virtualenv is installed:
 pyenv virtualenv "$(pyenv version-name)" vault-notes
 pyenv local vault-notes
-pip install -r requirements.txt
+pip install -e .
+
+# Run one-shot setup (caches embedding model, installs GPU-aware SLM + GGUF, installs KDE launcher & autostart):
+vault-notes-install
 ```
 
-*(If `pyenv-virtualenv` is not installed under `~/.pyenv/plugins`, use `~/.pyenv/shims/python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.)*
+*(If `pyenv-virtualenv` is not installed under `~/.pyenv/plugins`, use `~/.pyenv/shims/python3 -m venv .venv && .venv/bin/pip install -e . && .venv/bin/vault-notes-install`.)*
 
----
-
-## One-Time Embedding Model Prefetch (Offline Setup)
-
-Prefetch `BAAI/bge-small-en-v1.5` into `data/models/` once while online. Thereafter, the app operates **100% offline** with zero network calls and lazy-loads/auto-unloads the model on demand:
-
-```bash
-mkdir -p data/models
-python3 -c "from fastembed import TextEmbedding; list(TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='data/models').embed(['warmup']))"
-```
+Common `vault-notes-install` flags:
+- `--skip-slm` — skip `llama-cpp-python` and GGUF download if you don't want Route 3 SLM.
+- `--cpu-slm` — force CPU wheel instead of auto-detected NVIDIA CUDA (`cu124`/`cu121`).
+- `--no-autostart` — install the KDE application menu entry without login autostart.
+- `--skip-desktop` — skip `.desktop` / `~/.local/bin/vault-notes` installation.
 
 ---
 
 ## Running the App
 
-Quickest way (auto-detects your `vault-notes` pyenv/venv):
+Quickest way (from anywhere after `vault-notes-install`, or `./vault-notes.sh` from the repo):
 
 ```bash
-./vault-notes.sh
-```
-
-Or install a KDE Application Launcher entry + `~/.local/bin/vault-notes` symlink (add `--autostart` to start minimized in the KDE tray on login):
-
-```bash
-./vault-notes.sh --install-desktop --autostart
+vault-notes
 ```
 
 - **First Launch:** Choose a strong SQLCipher vault passphrase. Keep **"Save passphrase in system keyring"** checked to store it in GNOME Keyring (Seahorse) or KDE Wallet via `org.freedesktop.secrets` so future sessions unlock automatically with your desktop login keyring.
 - **Panes:** Switch cleanly between **Capture & Search**, **Tasks (N)** (grouped into **Overdue**, **Today**, **Upcoming**), and **Notes and others**.
 - **Auto-Lock & Backups:** Vault automatically checkpoints (`PRAGMA wal_checkpoint(TRUNCATE)`) and locks on OS suspend or KDE screen lock. You can also run `vault-notes --lock-for-backup` before Déjà Dup runs.
 - **KDE Notifications (Opt-In):** Copy `contrib/vault-notes-notify.{service,timer}` to `~/.config/systemd/user/` and run `systemctl --user enable --now vault-notes-notify.timer`.
+- **Smart Local SLM Summary (Route 3):** `vault-notes-install` detects NVIDIA CUDA (`nvidia-smi`): if `nvcc` + `cmake` are present, it builds `llama-cpp-python` natively (`-DGGML_CUDA=on -DGGML_NATIVE=on` for your exact CPU/GPU); otherwise it installs a prebuilt CUDA (`cu118`–`cu132`) or CPU wheel. `slm.py` automatically offloads all layers to GPU (`n_gpu_layers=-1`, falling back to CPU `0` if needed) while unloading VRAM/RAM when idle or locked. Route 3 streams answers live and activates automatically on synthesis questions or low-confidence search matches, or manually via **SLM Summary** in Search. *(On Debian with NVIDIA, ensure the UVM module is loaded: `sudo modprobe nvidia-current-uvm`.)*
+- **Export & Email Drafts:** Use **Export** in the top bar for user-confirmed Markdown (`.md`) or checkpointed encrypted SQLCipher backup (`.db`) export, and click **Email** on follow-up task search hits to pre-fill a `mailto:` draft.
+
+---
+
+## Running Tests
+
+```bash
+pip install -e ".[dev]"
+QT_QPA_PLATFORM=offscreen pytest -v
+```
 
 ---
 

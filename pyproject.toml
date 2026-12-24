@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Gaurav Mishra and Gemini 4 family.
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vault-notes"
+version = "3.0.0"
+description = "100% offline, local-first encrypted notes & task desktop app for Linux (KDE) with SQLCipher, live date extraction, and hybrid FTS5 + ONNX semantic search."
+readme = "README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.11"
+authors = [
+    { name = "Gaurav Mishra" },
+    { name = "Gemini 4 family" },
+]
+dependencies = [
+    "sqlcipher3-binary>=0.6.0",
+    "PySide6-Essentials>=6.8.0",
+    "SecretStorage>=3.3.0",
+    "dateparser>=1.2.0",
+    "fastembed>=0.4.0",
+    "numpy>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-qt>=4.4.0",
+]
+slm = [
+    "llama-cpp-python>=0.3.0",
+]
+
+[project.scripts]
+vault-notes = "main:main"
+vault-notes-install = "installer:main"
+
+[tool.setuptools]
+py-modules = [
+    "main",
+    "installer",
+    "db",
+    "parser",
+    "search",
+    "slm",
+    "export",
+    "keyring_auth",
+    "lifecycle",
+    "notifications",
+]
+packages = ["ui", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

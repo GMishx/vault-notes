@@ -12,10 +12,12 @@ from PySide6.QtGui import QCloseEvent, QFont
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QSystemTrayIcon,
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from db import VaultDB, VaultLockedError, VaultUnlockError
+from export import export_encrypted_backup, export_markdown_to_file
 from keyring_auth import (
     clear_saved_passphrase,
     get_saved_passphrase,
@@ -167,6 +170,11 @@ class MainWindow(QMainWindow):
         header_row.addWidget(self.status_badge)
         header_row.addStretch(1)
 
+        self.export_btn = QPushButton("Export")
+        self.export_btn.setToolTip("Export notes & tasks to Markdown or encrypted backup")
+        self.export_btn.clicked.connect(self._export_vault_flow)
+        header_row.addWidget(self.export_btn)
+
         self.lock_btn = QPushButton("Lock Vault")
         self.lock_btn.clicked.connect(self.lock_flow)
         header_row.addWidget(self.lock_btn)
@@ -201,7 +209,7 @@ class MainWindow(QMainWindow):
         self.search_panel.vault_locked.connect(self.lock_flow)
         cs_layout.addWidget(self.search_panel, stretch=1)
 
-        self.workspace_tabs.addTab(capture_search_pane, "Capture & Search")
+        self.workspace_tabs.addTab(capture_search_pane, "Capture and Search")
 
         # Pane 2: Tasks (Overdue / Today / Upcoming)
         self.tasks_panel = TasksPanel(
@@ -264,6 +272,35 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(1 if unlocked else 0)
         if self.tray is not None:
             self.tray.update_state(unlocked, icon)
+
+    def _export_vault_flow(self) -> None:
+        if not self.is_db_unlocked():
+            return
+        file_path, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Vault Notes",
+            "vault-notes-export.md",
+            "Markdown (*.md);;Encrypted SQLCipher Backup (*.db)",
+        )
+        if not file_path:
+            return
+        try:
+            if selected_filter.startswith("Encrypted") or file_path.endswith(".db"):
+                out = export_encrypted_backup(self.db, file_path)
+            else:
+                confirm = QMessageBox.question(
+                    self,
+                    "Confirm Plaintext Markdown Export",
+                    "Markdown export writes your decrypted notes and tasks to disk as plaintext. Continue?",
+                )
+                if confirm != QMessageBox.StandardButton.Yes:
+                    return
+                out = export_markdown_to_file(self.db, file_path)
+            QMessageBox.information(self, "Export Complete", f"Saved export to:\n{out}")
+        except VaultLockedError:
+            self.lock_flow()
+        except Exception as exc:
+            QMessageBox.warning(self, "Export Failed", str(exc))
 
     def handle_os_lock_request(self, reason: str) -> None:
         if self.is_db_unlocked():

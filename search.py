@@ -16,6 +16,7 @@ degrades gracefully to FTS5 + SQL if offline before initial model download.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 import gc
@@ -31,9 +32,11 @@ import numpy as np
 if __package__:
     from .db import EntryRecord, TaskQueryMode, VaultDB
     from .parser import parse_entry
+    from .slm import LocalSLM
 else:
     from db import EntryRecord, TaskQueryMode, VaultDB
     from parser import parse_entry
+    from slm import LocalSLM
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
@@ -41,7 +44,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 HitSource = Literal["sql_task", "hybrid", "fts_only"]
-RouteKind = Literal["sql_task", "hybrid", "slm_stub"]
+RouteKind = Literal["sql_task", "hybrid", "slm", "slm_stub"]
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
@@ -139,6 +142,7 @@ _COSINE_SIM_THRESHOLD = 0.42
 _RRF_K = 60.0
 _RRF_WEIGHT_FTS = 1.0
 _RRF_WEIGHT_VEC = 1.0
+_LOW_CONFIDENCE_SLM_THRESHOLD = 0.45
 _RETRY_COOLDOWN_SECONDS = 60.0
 
 
@@ -155,6 +159,13 @@ class SearchResponse:
     route: RouteKind
     route_reason: str
     hits: list[SearchHit]
+    synthesis: str | None = None
+
+
+_SYNTHESIS_CUE_RE = re.compile(
+    r"^\s*(?:summarize|summarise|explain|overview|what\s+did\s+i\s+(?:note|write|save)|how\s+do\s+i)\b",
+    re.IGNORECASE,
+)
 
 
 class SearchEngine:
@@ -176,6 +187,10 @@ class SearchEngine:
         self._unload_timer: threading.Timer | None = None
         self._unavailable_until: float = 0.0
         self._model_lock = threading.RLock()
+        self._slm = LocalSLM(
+            model_dir=self._model_cache_dir,
+            idle_unload_seconds=self._idle_unload_seconds,
+        )
 
     def _reset_idle_timer(self) -> None:
         """Restart the daemon idle timer so ONNX weights unload after inactivity."""
@@ -329,6 +344,7 @@ class SearchEngine:
             self._embedder = None
         if had_model:
             gc.collect()
+        self._slm.unload()
 
     @staticmethod
     def _classify_sql_task_intent(
@@ -400,22 +416,27 @@ class SearchEngine:
         unique_tokens = list(dict.fromkeys(active_tokens))
         return " OR ".join(f'"{tok}"' for tok in unique_tokens)
 
-    def _route_slm_stub(
+    def _route_slm(
         self,
         query: str,
         context_hits: list[SearchHit],
-    ) -> SearchResponse:
-        """Phase 2 placeholder for on-demand local GGUF SLM synthesis.
-
-        Planned integration: lazily load ``Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`` via
-        ``llama-cpp-python`` only when explicit synthesis/summarization is requested,
-        grounded strictly on ``context_hits`` with automatic idle unload.
-        """
+        reason: str = "Local GGUF SLM synthesis grounded strictly on retrieved entries",
+        on_token: Callable[[str], None] | None = None,
+    ) -> SearchResponse | None:
+        """Route 3: On-demand local GGUF SLM synthesis grounded on retrieved hits."""
+        answer = (
+            self._slm.synthesize(query, context_hits, on_token=on_token)
+            if on_token is not None
+            else self._slm.synthesize(query, context_hits)
+        )
+        if not answer:
+            return None
         return SearchResponse(
             query=query,
-            route="slm_stub",
-            route_reason="Phase 2 local GGUF SLM synthesis stub (returning grounded retrieval hits).",
+            route="slm",
+            route_reason=reason,
             hits=context_hits,
+            synthesis=answer,
         )
 
     def search(
@@ -423,6 +444,8 @@ class SearchEngine:
         query: str,
         ref_date: date | None = None,
         limit: int = 15,
+        use_slm: bool = False,
+        on_token: Callable[[str], None] | None = None,
     ) -> SearchResponse:
         effective_ref = ref_date or date.today()
         if not query or not query.strip():
@@ -529,14 +552,47 @@ class SearchEngine:
             )
 
         fused.sort(key=lambda h: (h.score, h.entry.id), reverse=True)
+        top_hits = fused[: max(1, int(limit))]
+
+        top_score = top_hits[0].score if top_hits else 0.0
+        low_confidence_fallback = top_score < _LOW_CONFIDENCE_SLM_THRESHOLD
+        wants_slm = use_slm or (
+            self._slm.is_available()
+            and (bool(_SYNTHESIS_CUE_RE.search(query)) or low_confidence_fallback)
+        )
+        if wants_slm:
+            slm_context = top_hits
+            if not slm_context:
+                recent = self._db.list_recent_entries(limit=6, include_tasks=True)
+                slm_context = [
+                    SearchHit(entry=rec, score=0.0, source="fts_only")
+                    for rec in recent
+                ]
+            if slm_context:
+                slm_reason = (
+                    "Low-confidence search match — routed to local GGUF SLM fallback"
+                    if (low_confidence_fallback and not use_slm and not _SYNTHESIS_CUE_RE.search(query))
+                    else "Local GGUF SLM synthesis grounded strictly on retrieved entries"
+                )
+                slm_resp = self._route_slm(
+                    query,
+                    slm_context,
+                    reason=slm_reason,
+                    on_token=on_token,
+                )
+                if slm_resp is not None:
+                    return slm_resp
+
         reason = (
             "Hybrid FTS5 (Porter BM25) + ONNX cosine RRF"
             if vec_available
             else "FTS5 (Porter BM25) lexical search (embeddings offline/unavailable)"
         )
+        if use_slm and top_hits:
+            reason += " (SLM unavailable: add a .gguf model in data/models/ + llama-cpp-python)"
         return SearchResponse(
             query=query,
             route="hybrid",
             route_reason=reason,
-            hits=fused[: max(1, int(limit))],
+            hits=top_hits,
         )

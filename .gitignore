@@ -6,5 +6,7 @@ data/
 .python-version
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.hypothesis/
 .DS_Store
