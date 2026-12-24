@@ -3,11 +3,21 @@ SPDX-License-Identifier: BSD-3-Clause
 Copyright (c) 2026 Gaurav Mishra and Gemini 4 family.
 -->
 
-# vault-notes — v2 / Phase 2 Future Ideas & Deferred Backlog
-
-The following capabilities were intentionally deferred from v1 to keep the initial desktop vault minimal, auditable, offline-first, and zero-overhead at idle.
+# vault-notes — v2 & v3 Roadmap / Future Ideas
 
 ---
+
+## v2 Scope (In Progress)
+1. **STDOUT Logging & Version Status Bar:** Console-only `logging` (`sys.stdout`, no log files) and bottom-right version + 5-char git SHA badge.
+2. **Dedicated Workspace Panes:** Separate **Capture & Search**, **Tasks**, and **Notes and others** into distinct top-level views so long task lists stay uncluttered.
+3. **Easy App Startup:** One-command launcher script + KDE `.desktop` launcher / Autostart template.
+4. **OS Sleep / Screen-Lock Auto-Lock & Déjà Dup Pre-Backup Hook**
+5. **Action Helpers & Richer Export** (`xdg-open`, `mailto:`, Markdown/encrypted export)
+6. **KDE Plasma Push Notifications** (`systemd --user` timer + `org.freedesktop.Notifications`)
+
+---
+
+## Deferred to v3
 
 ## 1. Automated Test Suite (`pytest` + `pytest-qt`)
 Explicitly deferred from v1. Introduce a comprehensive automated test suite covering:

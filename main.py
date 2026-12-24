@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
+import subprocess
 import sys
 
 APP_DIR = Path(__file__).resolve().parent
@@ -21,6 +23,34 @@ from search import SearchEngine
 from ui.main_window import MainWindow
 
 __version__ = "1.0.0"
+
+
+def _configure_logging() -> None:
+    """Configure STDOUT-only logging (no log files)."""
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", "%H:%M:%S")
+    )
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+
+def _get_git_short_sha() -> str:
+    """Return the first 5 characters of the current git commit SHA, or 'unknown'."""
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(APP_DIR), "rev-parse", "--short=5", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        )
+        sha = out.strip()
+        return sha[:5] if sha else "unknown"
+    except Exception:
+        return "unknown"
 
 
 def _create_vault_db(db_path: Path | None = None) -> VaultDB:
@@ -63,6 +93,9 @@ def main(argv: list[str] | None = None) -> int:
     if str(APP_DIR) not in sys.path:
         sys.path.insert(0, str(APP_DIR))
 
+    _configure_logging()
+    logger = logging.getLogger("vault-notes")
+
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     args, remaining = _build_arg_parser().parse_known_args(raw_argv)
     qt_args = [sys.argv[0], *remaining]
@@ -72,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("vault-notes")
 
+    git_sha = _get_git_short_sha()
+    logger.info("Starting Vault Notes v%s (%s)", __version__, git_sha)
+
     db = _create_vault_db(args.db_path)
     search_engine = SearchEngine(db)
 
@@ -79,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         db=db,
         search_engine=search_engine,
         enable_tray=not args.no_tray,
+        version_label=f"v{__version__} ({git_sha})",
     )
     app.setQuitOnLastWindowClosed(not window.tray_enabled)
     app.aboutToQuit.connect(window.on_about_to_quit)

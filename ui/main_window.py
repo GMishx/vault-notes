@@ -45,6 +45,7 @@ class MainWindow(QMainWindow):
         db: VaultDB,
         search_engine: SearchEngine,
         enable_tray: bool = True,
+        version_label: str = "",
     ) -> None:
         super().__init__()
         self.db = db
@@ -53,6 +54,7 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._shown_tray_notice = False
         self._unlock_in_progress = False
+        self._manually_locked = False
         self._tray_enabled = enable_tray and QSystemTrayIcon.isSystemTrayAvailable()
         self.tray: VaultTrayController | None = None
 
@@ -61,6 +63,12 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(make_vault_icon(self.is_db_unlocked()))
 
         self._build_ui()
+        if version_label:
+            ver_lbl = QLabel(version_label)
+            ver_lbl.setTextFormat(Qt.TextFormat.PlainText)
+            ver_lbl.setStyleSheet("QLabel { padding: 0 6px; color: palette(mid); }")
+            self.statusBar().addPermanentWidget(ver_lbl)
+            self.statusBar().setSizeGripEnabled(False)
         if self._tray_enabled:
             self.tray = VaultTrayController(
                 unlocked=self.is_db_unlocked(),
@@ -212,7 +220,7 @@ class MainWindow(QMainWindow):
             self.hide()
             return
         self.show_and_activate()
-        if not self.is_db_unlocked():
+        if not self.is_db_unlocked() and not self._manually_locked:
             self.unlock_flow(parent=self, interactive=True)
 
     def _unlock_from_tray(self) -> None:
@@ -224,7 +232,7 @@ class MainWindow(QMainWindow):
             self.hide()
         else:
             self.show_and_activate()
-            if not self.is_db_unlocked():
+            if not self.is_db_unlocked() and not self._manually_locked:
                 self.unlock_flow(parent=self, interactive=True)
 
     def _sync_lock_state_ui(self) -> None:
@@ -254,6 +262,7 @@ class MainWindow(QMainWindow):
             return False
 
         self._unlock_in_progress = True
+        self._manually_locked = False
         try:
             last_error: str | None = None
             if self._db_exists():
@@ -310,6 +319,7 @@ class MainWindow(QMainWindow):
             self._unlock_in_progress = False
 
     def lock_flow(self) -> None:
+        self._manually_locked = True
         self.capture_panel.stop_timer()
         try:
             self.search_engine.unload_models()
