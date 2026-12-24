@@ -18,6 +18,18 @@ A 100% offline, local-first personal memory and dated-task desktop app for **Deb
 
 ---
 
+## Screenshots
+
+| DB initialization window                | Date-Grouped Tasks                       | Notes List                                |
+|-----------------------------------------|------------------------------------------|-------------------------------------------|
+| ![Initialization](docs/images/init.png) | ![Tasks View](docs/images/task-list.png) | ![Notes View](docs/images/notes-list.png) |
+
+| Capture & Search Panel                  | SLM Summary                                 |
+|-----------------------------------------|---------------------------------------------|
+| ![Search Panel](docs/images/search.png) | ![SLM Summary](docs/images/slm-summary.png) |
+
+---
+
 ## Project Layout
 
 ```text
